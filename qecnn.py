@@ -21,6 +21,7 @@ INPUT_IMAGE = ROOT / "decoded.png"
 OUTPUT_IMAGE = ROOT / "restored.png"
 CPU_THREADS = 3
 AUGMENT_TRAINING = True
+EPOCHS = 24
 
 
 class ConvPair(nn.Sequential):
@@ -154,10 +155,10 @@ def fit(model, views, validate, checkpoint):
     criterion = nn.MSELoss()
     rng = np.random.default_rng(129)
     optimizer = torch.optim.Adam(model.parameters(), lr=7e-4)
-    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, 32, eta_min=5e-5)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, EPOCHS, eta_min=5e-5)
     best = None
     pending = checkpoint.with_suffix(".tmp")
-    for epoch in range(1, 33):
+    for epoch in range(1, EPOCHS + 1):
         started = monotonic()
         total_loss = torch.zeros((), device=device)
         model.train()
@@ -169,9 +170,9 @@ def fit(model, views, validate, checkpoint):
             optimizer.step()
             total_loss += loss.detach()
             if batch == 1 or batch % 25 == 0:
-                print(f"Epoch {epoch}/32, batch {batch}, mean MSE {total_loss.item() / batch:.6f}, "
+                print(f"Epoch {epoch}/{EPOCHS}, batch {batch}, mean MSE {total_loss.item() / batch:.6f}, "
                       f"{monotonic() - started:.1f}s", flush=True)
-        print(f"Epoch {epoch}/32 complete, {batch} batches, mean MSE {total_loss.item() / batch:.6f}, "
+        print(f"Epoch {epoch}/{EPOCHS} complete, {batch} batches, mean MSE {total_loss.item() / batch:.6f}, "
               f"{monotonic() - started:.1f}s", flush=True)
         schedule.step()
         if epoch % 4 == 0:
@@ -184,7 +185,7 @@ def fit(model, views, validate, checkpoint):
                 torch.save(best, pending)
                 pending.replace(checkpoint)
                 print(f"Saved checkpoint to {checkpoint}", flush=True)
-            print(f"Epoch {epoch}/32 validation PSNR: {score:.5f} dB (best {best['validation_db']:.5f} dB)",
+            print(f"Epoch {epoch}/{EPOCHS} validation PSNR: {score:.5f} dB (best {best['validation_db']:.5f} dB)",
                   flush=True)
     model.load_state_dict(best["model"])
     return best
