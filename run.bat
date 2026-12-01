@@ -1,7 +1,7 @@
 @echo off
 setlocal
 pushd "%~dp0" || exit /b 1
-python -c "from model import main; main('train')"
+python qecnn.py
 set "EXIT_CODE=%ERRORLEVEL%"
 pause
 popd

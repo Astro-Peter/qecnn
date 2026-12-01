@@ -1,3 +1,13 @@
+"""Full-frame U-Net for HEVC image restoration.
+
+Python 3.10+ dependencies: torch, numpy, opencv-python.
+Place the original trainrawyuv, traincompyuv, testrawyuv and testcompyuv
+folders next to this file. For evaluation or PNG restoration, place the
+trained checkpoint here as restoration.pt or set WEIGHTS to its path.
+Set MODE below to "train" to train from scratch, or "enhance" to restore
+decoded.png as restored.png.
+"""
+
 import json
 import math
 import tempfile
@@ -10,10 +20,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
-if __package__:
-    from .support import ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference
-else:
-    from support import ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference
+from support import ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference
 
 
 MODE = "evaluate"
@@ -125,16 +132,26 @@ def evaluate(model, frames, indices):
 
 
 def benchmark(weights, output):
+    started = monotonic()
     frames = FramePairs(test=True)
     if len(frames) != 100:
         raise ValueError("Expected all 100 benchmark frames")
     device = select_device()
     print(f"Evaluating {weights} on {device}", flush=True)
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
     model = load_model(weights).to(device)
     report = evaluate(model, frames, range(len(frames)))
     compare_with_reference(report, frames)
     means = report["mean"]
-    report.update(weights=weights.name, test_frames=len(frames), psnr_enh=means["ensemble_db"])
+    peak_gpu_memory_gb = torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else 0.0
+    report.update(
+        weights=weights.name,
+        test_frames=len(frames),
+        psnr_enh=means["ensemble_db"],
+        time_spent=monotonic() - started,
+        peak_gpu_memory_gb=peak_gpu_memory_gb,
+    )
     if output is not None:
         output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(f"Test ({len(frames)} images): one pass {means['unet_db']:.5f}, "
@@ -216,16 +233,13 @@ def enhance(weights, source, destination):
         raise OSError(f"Cannot write {destination}")
 
 
-def main(mode=MODE, *, checkpoint=None):
+def main():
     torch.set_num_threads(CPU_THREADS)
-    if mode == "evaluate":
-        if checkpoint is None:
-            benchmark(WEIGHTS, RESULTS)
-        else:
-            benchmark(Path(checkpoint), None)
-    elif mode == "train":
+    if MODE == "evaluate":
+        benchmark(WEIGHTS, RESULTS)
+    elif MODE == "train":
         train(TRAINING_OUTPUT, augment=AUGMENT_TRAINING)
-    elif mode == "enhance":
+    elif MODE == "enhance":
         enhance(WEIGHTS, INPUT_IMAGE, OUTPUT_IMAGE)
     else:
         raise ValueError(f"Unknown MODE {MODE}. Choose evaluate, train or enhance.")
