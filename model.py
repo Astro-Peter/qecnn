@@ -89,6 +89,14 @@ def restore_rgb(model, compressed, first=None):
     return total.div_(8)
 
 
+def select_device():
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 def load_model(path):
     model = ReconstructionUNet().to(memory_format=torch.channels_last)
     model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True)["model"])
@@ -120,7 +128,10 @@ def benchmark(weights, output):
     frames = FramePairs(test=True)
     if len(frames) != 100:
         raise ValueError("Expected all 100 benchmark frames")
-    report = evaluate(load_model(weights), frames, range(len(frames)))
+    device = select_device()
+    print(f"Evaluating on {device}", flush=True)
+    model = load_model(weights).to(device)
+    report = evaluate(model, frames, range(len(frames)))
     compare_with_reference(report, frames)
     means = report["mean"]
     report.update(weights=weights.name, test_frames=len(frames), psnr_enh=means["ensemble_db"])
@@ -173,12 +184,7 @@ def train(output, *, augment=True, mirror=True):
         output = Path(tempfile.mkdtemp(prefix="restoration-", dir=ROOT))
     else:
         output.mkdir(parents=True, exist_ok=False)
-    if torch.cuda.is_available():
-        device = torch.device("cuda")
-    elif torch.backends.mps.is_available():
-        device = torch.device("mps")
-    else:
-        device = torch.device("cpu")
+    device = select_device()
     print(f"Full-frame training on {device} in {output}", flush=True)
     torch.manual_seed(129)
     model = ReconstructionUNet().to(device, memory_format=torch.channels_last)
