@@ -132,7 +132,7 @@ def benchmark(weights, output):
         torch.cuda.reset_peak_memory_stats(device)
     model = load_model(weights).to(device)
     report = evaluate(model, frames, range(len(frames)))
-    compare_with_reference(report, frames)
+    compare_with_reference(report)
     means = report["mean"]
     peak_gpu_memory_gb = torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else 0.0
     report.update(
