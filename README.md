@@ -35,7 +35,7 @@ python -m pip install -r requirements.txt
 eval.bat restoration-XXXX\restoration.pt
 ```
 
-## Результаты на MPS
+## Результаты
 
 | Модель | Средний RGB PSNR на 100 изображениях | Разница с QECNN |
 |---|---:|---:|
@@ -46,6 +46,6 @@ eval.bat restoration-XXXX\restoration.pt
 
 Обе модели оценены на одних и тех же тестовых изображениях на MPS. Веса U-Net выбраны на 24-й эпохе по PSNR на восьми валидационных изображениях. [Покадровые результаты](doc/mps-results.json)
 
-![PSNR декодера x265, QECNN и U-Net на MPS для 100 изображений](doc/Figure_1.png)
+![PSNR декодера x265, QECNN и U-Net для 100 изображений](doc/Figure_1.png)
 
 ![Сравнение x265, QECNN, U-Net и оригинала на тестовых фрагментах](doc/Figure_2.png)
