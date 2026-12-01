@@ -1,8 +1,6 @@
 import hashlib
 import json
 import os
-import subprocess
-import tempfile
 from pathlib import Path
 import cv2
 import numpy as np
@@ -301,7 +299,6 @@ DATA_ROOT = ROOT / "data" if (ROOT / "data").is_dir() else ROOT.parent
 WIDTH, HEIGHT = 480, 320
 FRAME_BYTES = WIDTH * HEIGHT * 3 // 2
 TRAIN_COUNT, VALIDATION_COUNT = 192, 8
-CACHE = ROOT / "training_cache" / "encoded192.yuv"
 
 
 def read_frames(path):
@@ -352,21 +349,20 @@ def view_planes(channels, view):
 
 
 class TrainingViews:
-    def __init__(self, frames, cache, *, mirror=True):
+    def __init__(self, frames, *, augment=True, mirror=True):
         self.frames = frames
         self.mirror = mirror
-        self.encoded = read_frames(cache) if cache is not None else None
+        self.augment = augment
         if len(frames) != TRAIN_COUNT + VALIDATION_COUNT:
             raise ValueError("Expected 192 training and 8 validation frames")
-        if self.encoded is not None and len(self.encoded) != TRAIN_COUNT:
-            raise ValueError("Expected 192 re-encoded training frames")
 
     def pair(self, index, view):
-        if view == 0 or self.encoded is None:
+        # Repeat the upright pair once to keep the nine training visits per source.
+        if not self.augment or view in (0, 8):
             return self.frames.pair(index)
         if not self.mirror:
             view %= 4
-        decoded = view_planes(planes(self.encoded[index]), view)
+        decoded = view_planes(planes(self.frames.decoded[index]), view)
         clean = view_planes(planes(self.frames.clean[index]), view)
         return torch.stack((rgb(decoded), rgb(clean)))
 
@@ -397,24 +393,3 @@ def compare_with_reference(report, frames, metric="ensemble_db"):
     gain = report["mean"][metric] - mean
     report["mean"]["qecnn_db"] = mean
     report.update(gain_over_qecnn_db=gain, target_db=mean + 0.1, success=(gain >= 0.1))
-
-
-def prepare_cache(executable, destination):
-    frames = FramePairs()
-    if len(frames) != TRAIN_COUNT + VALIDATION_COUNT:
-        raise ValueError("Expected the original 200-frame training/validation stream")
-    command = [executable, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    encode = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{WIDTH}x{HEIGHT}", "-r", "30",
-              "-i", "pipe:0", "-c:v", "libx265", "-preset", "medium", "-crf", "35",
-              "-x265-params", "keyint=1:log-level=error", "-f", "hevc", "pipe:1"]
-    decode = ["-f", "hevc", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]
-    encoded = subprocess.run(command + encode, input=frames.clean[:TRAIN_COUNT].tobytes(),
-                             stdout=subprocess.PIPE, check=True).stdout
-    decoded = subprocess.run(command + decode, input=encoded, stdout=subprocess.PIPE, check=True).stdout
-    if len(decoded) != TRAIN_COUNT * FRAME_BYTES:
-        raise ValueError("Incomplete decoded training stream")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
-        path = Path(tmp) / "encoded.yuv"
-        path.write_bytes(decoded)
-        path.replace(destination)

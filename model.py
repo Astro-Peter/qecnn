@@ -11,9 +11,9 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 if __package__:
-    from .support import CACHE, ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference, prepare_cache
+    from .support import ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference
 else:
-    from support import CACHE, ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference, prepare_cache
+    from support import ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference
 
 
 MODE = "evaluate"
@@ -22,7 +22,6 @@ RESULTS = ROOT / "results.json"
 TRAINING_OUTPUT = None
 INPUT_IMAGE = ROOT / "decoded.png"
 OUTPUT_IMAGE = ROOT / "restored.png"
-FFMPEG = "ffmpeg"
 CPU_THREADS = 3
 AUGMENT_TRAINING = True
 
@@ -169,7 +168,7 @@ def fit(model, views, validate):
     return best
 
 
-def train(cache, output, *, mirror=True):
+def train(output, *, augment=True, mirror=True):
     if output is None:
         output = Path(tempfile.mkdtemp(prefix="restoration-", dir=ROOT))
     else:
@@ -184,7 +183,7 @@ def train(cache, output, *, mirror=True):
     torch.manual_seed(129)
     model = ReconstructionUNet().to(device, memory_format=torch.channels_last)
     frames = FramePairs()
-    views = TrainingViews(frames, cache, mirror=mirror)
+    views = TrainingViews(frames, augment=augment, mirror=mirror)
 
     def validate(candidate):
         return evaluate(candidate, frames, range(TRAIN_COUNT, len(frames)))["mean"]["ensemble_db"]
@@ -213,13 +212,11 @@ def main(mode=MODE):
     if mode == "evaluate":
         benchmark(WEIGHTS, RESULTS)
     elif mode == "train":
-        train(CACHE if AUGMENT_TRAINING else None, TRAINING_OUTPUT)
+        train(TRAINING_OUTPUT, augment=AUGMENT_TRAINING)
     elif mode == "enhance":
         enhance(WEIGHTS, INPUT_IMAGE, OUTPUT_IMAGE)
-    elif mode == "prepare":
-        prepare_cache(FFMPEG, CACHE)
     else:
-        raise ValueError(f"Unknown MODE {MODE}. Choose evaluate, train, enhance or prepare.")
+        raise ValueError(f"Unknown MODE {MODE}. Choose evaluate, train or enhance.")
 
 
 if __name__ == "__main__":

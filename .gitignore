@@ -1,5 +1,4 @@
 data/
-training_cache/
 restoration-*/
 __pycache__/
 .venv/
