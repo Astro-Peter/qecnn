@@ -1,0 +1,226 @@
+import json
+import math
+import tempfile
+from pathlib import Path
+from time import monotonic
+
+import cv2
+import numpy as np
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F
+
+if __package__:
+    from .support import CACHE, ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference, prepare_cache
+else:
+    from support import CACHE, ROOT, TRAIN_COUNT, FramePairs, TrainingViews, compare_with_reference, prepare_cache
+
+
+MODE = "evaluate"
+WEIGHTS = ROOT / "restoration.pt"
+RESULTS = ROOT / "results.json"
+TRAINING_OUTPUT = None
+INPUT_IMAGE = ROOT / "decoded.png"
+OUTPUT_IMAGE = ROOT / "restored.png"
+FFMPEG = "ffmpeg"
+CPU_THREADS = 3
+AUGMENT_TRAINING = True
+
+
+class ConvPair(nn.Sequential):
+    def __init__(self, inputs: int, outputs: int):
+        super().__init__(
+            nn.Conv2d(inputs, outputs, 3, padding=1),
+            nn.LeakyReLU(0.1),
+            nn.Conv2d(outputs, outputs, 3, padding=1),
+            nn.LeakyReLU(0.1),
+        )
+
+
+class DecoderBlock(nn.Module):
+    def __init__(self, inputs: int, skip_channels: int):
+        super().__init__()
+        self.project = nn.Conv2d(inputs, skip_channels, 1)
+        self.fuse = ConvPair(2 * skip_channels, skip_channels)
+
+    def forward(self, features: Tensor, skip: Tensor) -> Tensor:
+        up = F.interpolate(self.project(features), size=skip.shape[-2:],
+                           mode="bilinear", align_corners=False)
+        return self.fuse(torch.cat((skip, up), dim=1))
+
+
+class ReconstructionUNet(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.full = ConvPair(3, 24)
+        self.down_half = nn.Conv2d(24, 48, 3, stride=2, padding=1)
+        self.half_features = ConvPair(48, 48)
+        self.down_quarter = nn.Conv2d(48, 96, 3, stride=2, padding=1)
+        self.bottleneck = ConvPair(96, 96)
+        self.decode_half = DecoderBlock(96, 48)
+        self.decode_full = DecoderBlock(48, 24)
+        self.to_rgb = nn.Conv2d(24, 3, 3, padding=1)
+        nn.init.zeros_(self.to_rgb.weight)
+        nn.init.zeros_(self.to_rgb.bias)
+
+    def forward(self, compressed):
+        height, width = compressed.shape[-2:]
+        margin = min(16, 4 * max(0, (min(height, width) - 3) // 4))
+        padded = F.pad(compressed, (margin,) * 4, mode="reflect")
+        full = self.full(2 * padded - 1)
+        half = self.half_features(self.down_half(full))
+        quarter = self.bottleneck(self.down_quarter(half))
+        decoded = self.decode_full(self.decode_half(quarter, half), full)
+        restored = (padded + self.to_rgb(decoded)).clamp(0, 1)
+        return restored[..., margin:margin + height, margin:margin + width]
+
+
+@torch.inference_mode()
+def restore_rgb(model, compressed, first=None):
+    model.eval()
+    total = model(compressed) if first is None else first.clone()
+    for flip in (False, True):
+        image = compressed.flip((-1,)) if flip else compressed
+        for turns in range(4):
+            if not flip and turns == 0:
+                continue
+            rotated = torch.rot90(image, turns, (-2, -1)).contiguous()
+            prediction = torch.rot90(model(rotated), -turns, (-2, -1))
+            total += prediction.flip((-1,)) if flip else prediction
+    return total.div_(8)
+
+
+def load_model(path):
+    model = ReconstructionUNet().to(memory_format=torch.channels_last)
+    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True)["model"])
+    return model.eval()
+
+
+def psnr(image, clean):
+    return -10 * math.log10(F.mse_loss(image, clean).item() + 1e-10)
+
+
+@torch.inference_mode()
+def evaluate(model, frames, indices):
+    model.eval()
+    device = next(model.parameters()).device
+    rows = []
+    for i in indices:
+        compressed, clean = frames.pair(i)
+        compressed = compressed.unsqueeze(0).to(device)
+        clean = clean.unsqueeze(0).to(device)
+        first = model(compressed)
+        row = {"frame": i, "compressed_db": psnr(compressed[:, :3], clean), "unet_db": psnr(first, clean),
+               "ensemble_db": psnr(restore_rgb(model, compressed, first), clean)}
+        rows.append(row)
+    means = {key: float(np.mean([row[key] for row in rows])) for key in rows[0] if key != "frame"}
+    return {"mean": means, "frames": rows}
+
+
+def benchmark(weights, output):
+    frames = FramePairs(test=True)
+    if len(frames) != 100:
+        raise ValueError("Expected all 100 benchmark frames")
+    report = evaluate(load_model(weights), frames, range(len(frames)))
+    compare_with_reference(report, frames)
+    means = report["mean"]
+    report.update(weights=weights.name, test_frames=len(frames), psnr_enh=means["ensemble_db"])
+    if output is not None:
+        output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    print(f"Test ({len(frames)} images): one pass {means['unet_db']:.5f}, "
+          f"eight passes {means['ensemble_db']:.5f} dB")
+    return report
+
+
+def fit(model, views, validate):
+    device = next(model.parameters()).device
+    criterion = nn.MSELoss()
+    rng = np.random.default_rng(129)
+    optimizer = torch.optim.Adam(model.parameters(), lr=7e-4)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, 32, eta_min=5e-5)
+    best = None
+    for epoch in range(1, 33):
+        started = monotonic()
+        total_loss = torch.zeros((), device=device)
+        model.train()
+        for batch, (inputs, targets) in enumerate(views.batches(rng, 8), start=1):
+            optimizer.zero_grad(set_to_none=True)
+            prediction = model(inputs.to(device))
+            loss = criterion(prediction, targets.to(device))
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.detach()
+            if batch == 1 or batch % 25 == 0:
+                print(f"Epoch {epoch}/32, batch {batch}, mean MSE {total_loss.item() / batch:.6f}, "
+                      f"{monotonic() - started:.1f}s", flush=True)
+        print(f"Epoch {epoch}/32 complete, {batch} batches, mean MSE {total_loss.item() / batch:.6f}, "
+              f"{monotonic() - started:.1f}s", flush=True)
+        schedule.step()
+        if epoch % 4 == 0:
+            score = validate(model)
+            if not math.isfinite(score):
+                raise ValueError(f"Nonfinite validation PSNR at epoch {epoch}")
+            if best is None or score > best["validation_db"]:
+                weights = {name: tensor.to("cpu", copy=True) for name, tensor in model.state_dict().items()}
+                best = dict(model=weights, epoch=epoch, validation_db=score)
+            print(f"Epoch {epoch}/32 validation PSNR: {score:.5f} dB (best {best['validation_db']:.5f} dB)",
+                  flush=True)
+    model.load_state_dict(best["model"])
+    return best
+
+
+def train(cache, output, *, mirror=True):
+    if output is None:
+        output = Path(tempfile.mkdtemp(prefix="restoration-", dir=ROOT))
+    else:
+        output.mkdir(parents=True, exist_ok=False)
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
+    print(f"Full-frame training on {device} in {output}", flush=True)
+    torch.manual_seed(129)
+    model = ReconstructionUNet().to(device, memory_format=torch.channels_last)
+    frames = FramePairs()
+    views = TrainingViews(frames, cache, mirror=mirror)
+
+    def validate(candidate):
+        return evaluate(candidate, frames, range(TRAIN_COUNT, len(frames)))["mean"]["ensemble_db"]
+
+    best = fit(model, views, validate)
+    weights = output / "restoration.pt"
+    torch.save(best, weights)
+    return benchmark(weights, output / "results.json")
+
+
+def enhance(weights, source, destination):
+    if destination.suffix.lower() != ".png":
+        raise ValueError(f"Expected a PNG output path, got {destination}")
+    bgr = cv2.imread(str(source), cv2.IMREAD_COLOR)
+    if bgr is None:
+        raise ValueError(f"Cannot read {source}")
+    image = torch.from_numpy(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)).permute(2, 0, 1)[None].float() / 255
+    restored = restore_rgb(load_model(weights), image)[0].permute(1, 2, 0)
+    pixels = (restored * 255).round().byte().numpy()
+    if not cv2.imwrite(str(destination), cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR)):
+        raise OSError(f"Cannot write {destination}")
+
+
+def main(mode=MODE):
+    torch.set_num_threads(CPU_THREADS)
+    if mode == "evaluate":
+        benchmark(WEIGHTS, RESULTS)
+    elif mode == "train":
+        train(CACHE if AUGMENT_TRAINING else None, TRAINING_OUTPUT)
+    elif mode == "enhance":
+        enhance(WEIGHTS, INPUT_IMAGE, OUTPUT_IMAGE)
+    elif mode == "prepare":
+        prepare_cache(FFMPEG, CACHE)
+    else:
+        raise ValueError(f"Unknown MODE {MODE}. Choose evaluate, train, enhance or prepare.")
+
+
+if __name__ == "__main__":
+    main()
