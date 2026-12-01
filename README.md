@@ -1,6 +1,6 @@
 # Восстановление изображений после сжатия HEVC
 
-Скачайте [архив с данными и кодом](https://raw.githubusercontent.com/Astro-Peter/qecnn/archive/restoration-full-frame.zip) и распакуйте его. При запуске из клона репозитория разместите данные лабораторной работы в каталоге `data/`.
+Скачайте [архив с данными и кодом](https://raw.githubusercontent.com/Astro-Peter/qecnn/main/restoration-full-frame.zip) и распакуйте его. При запуске из клона репозитория разместите данные лабораторной работы в каталоге `data/`.
 
 ```text
 data/
