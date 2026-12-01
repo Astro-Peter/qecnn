@@ -1,6 +1,10 @@
 # Восстановление изображений после сжатия HEVC
 
-Скачайте [архив с данными и кодом](https://raw.githubusercontent.com/Astro-Peter/qecnn/main/restoration-full-frame.zip) и распакуйте его. При запуске из клона репозитория разместите данные лабораторной работы в каталоге `data/`.
+## Подготовка данных
+
+Скачайте ZIP из корня репозитория, распакуйте его и откройте папку `restoration/`. Внутри уже есть код, веса и изображения. [Скачать restoration-full-frame.zip](https://raw.githubusercontent.com/Astro-Peter/qecnn/main/restoration-full-frame.zip)
+
+При запуске из клона репозитория скопируйте папку `restoration/data/` из распакованного архива в корень клона. Папка `data/` должна находиться рядом с `model.py`:
 
 ```text
 data/
@@ -9,6 +13,8 @@ data/
 ├── testrawyuv/BSD500val.yuv
 └── testcompyuv/BSD500valc.yuv
 ```
+
+## Запуск
 
 Установите зависимости в окружении Python 3.10 или новее.
 
@@ -21,23 +27,21 @@ python -m pip install -r requirements.txt
 | Оценить готовые веса на 100 изображениях | `eval.bat` | `python model.py` |
 | Обучить модель с нуля | `run.bat` | `python -c "from model import main; main('train')"` |
 
-Оценка готовых весов сохраняет покадровые значения PSNR в `results.json`. При улучшении валидации обучение сразу обновляет файл `restoration-*/restoration.pt`. Для проверки этого файла во время обучения укажите его путь.
+Оценка готовых весов использует два тестовых YUV-файла и сохраняет результаты в `results.json`. Для обучения нужны все четыре файла. Чтобы отключить повороты и отражения при обучении, задайте `AUGMENT_TRAINING = False` в `model.py`.
+
+Обучение сохраняет лучшие веса по валидации в `restoration-*/restoration.pt`. Для оценки такого файла во время обучения подставьте его путь в одну из команд ниже.
 
 ```bat
-eval.bat restoration-имя/restoration.pt
+eval.bat restoration-XXXX\restoration.pt
 ```
 
 ```sh
-python -c "from model import main; main('evaluate', checkpoint='restoration-имя/restoration.pt')"
+python -c "from model import main; main('evaluate', checkpoint='restoration-XXXX/restoration.pt')"
 ```
-
-Оценка выбранного файла выводит PSNR в терминал. Результаты итогового теста сохраняются при завершении обучения.
-
-По умолчанию при обучении повороты и отражения применяются к обеим частям исходной пары. Для обучения без преобразований задайте `AUGMENT_TRAINING = False` в `model.py`.
 
 ## Графики
 
-На графиках показаны результаты поставляемых весов, обученных с дополнительными повторно закодированными кадрами. Предсказания U-Net усреднены по восьми ориентациям.
+Графики показывают результаты поставляемых весов, обученных с дополнительными повторно закодированными кадрами. Предсказания U-Net усреднены по восьми ориентациям.
 
 ![PSNR декодера x265, QECNN и U-Net для 100 изображений](doc/Figure_1.png)
 
