@@ -105,19 +105,39 @@ def psnr(image, clean):
     return -10 * math.log10(F.mse_loss(image, clean).item() + 1e-10)
 
 
+def write_examples(examples, path):
+    header = np.full((32, examples[0].shape[1], 3), 24, dtype=np.uint8)
+    labels = ("Decoded", "U-Net (8 orientations)", "Original")
+    column_width = header.shape[1] // len(labels)
+    for column, label in enumerate(labels):
+        cv2.putText(header, label, (column * column_width + 12, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+    image = cv2.cvtColor(np.vstack([header, *examples]), cv2.COLOR_RGB2BGR)
+    if not cv2.imwrite(str(path), image):
+        raise OSError(f"Cannot write {path}")
+    print(f"Saved examples to {path}", flush=True)
+
+
 @torch.inference_mode()
-def evaluate(model, frames, indices):
+def evaluate(model, frames, indices, example_path=None):
     model.eval()
     device = next(model.parameters()).device
     rows = []
+    examples = []
     for i in indices:
         compressed, clean = frames.pair(i)
         compressed = compressed.unsqueeze(0).to(device)
         clean = clean.unsqueeze(0).to(device)
         first = model(compressed)
+        restored = restore_rgb(model, compressed, first)
         row = {"frame": i, "compressed_db": psnr(compressed[:, :3], clean), "unet_db": psnr(first, clean),
-               "ensemble_db": psnr(restore_rgb(model, compressed, first), clean)}
+               "ensemble_db": psnr(restored, clean)}
         rows.append(row)
+        if example_path is not None and i in (0, 49, 99):
+            triplet = torch.cat((compressed[0, :3], restored[0], clean[0]), dim=-1)
+            examples.append((triplet * 255).round().byte().permute(1, 2, 0).cpu().numpy())
+    if examples:
+        write_examples(examples, example_path)
     means = {key: float(np.mean([row[key] for row in rows])) for key in rows[0] if key != "frame"}
     return {"mean": means, "frames": rows}
 
@@ -132,7 +152,8 @@ def benchmark(weights, output):
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     model = load_model(weights).to(device)
-    report = evaluate(model, frames, range(len(frames)))
+    example_path = output.with_name("examples.png") if output is not None else None
+    report = evaluate(model, frames, range(len(frames)), example_path)
     compare_with_reference(report)
     means = report["mean"]
     peak_gpu_memory_gb = torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else 0.0
