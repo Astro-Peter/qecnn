@@ -129,7 +129,7 @@ def benchmark(weights, output):
     if len(frames) != 100:
         raise ValueError("Expected all 100 benchmark frames")
     device = select_device()
-    print(f"Evaluating on {device}", flush=True)
+    print(f"Evaluating {weights} on {device}", flush=True)
     model = load_model(weights).to(device)
     report = evaluate(model, frames, range(len(frames)))
     compare_with_reference(report, frames)
@@ -142,13 +142,14 @@ def benchmark(weights, output):
     return report
 
 
-def fit(model, views, validate):
+def fit(model, views, validate, checkpoint):
     device = next(model.parameters()).device
     criterion = nn.MSELoss()
     rng = np.random.default_rng(129)
     optimizer = torch.optim.Adam(model.parameters(), lr=7e-4)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, 32, eta_min=5e-5)
     best = None
+    pending = checkpoint.with_suffix(".tmp")
     for epoch in range(1, 33):
         started = monotonic()
         total_loss = torch.zeros((), device=device)
@@ -173,6 +174,9 @@ def fit(model, views, validate):
             if best is None or score > best["validation_db"]:
                 weights = {name: tensor.to("cpu", copy=True) for name, tensor in model.state_dict().items()}
                 best = dict(model=weights, epoch=epoch, validation_db=score)
+                torch.save(best, pending)
+                pending.replace(checkpoint)
+                print(f"Saved checkpoint to {checkpoint}", flush=True)
             print(f"Epoch {epoch}/32 validation PSNR: {score:.5f} dB (best {best['validation_db']:.5f} dB)",
                   flush=True)
     model.load_state_dict(best["model"])
@@ -194,9 +198,8 @@ def train(output, *, augment=True, mirror=True):
     def validate(candidate):
         return evaluate(candidate, frames, range(TRAIN_COUNT, len(frames)))["mean"]["ensemble_db"]
 
-    best = fit(model, views, validate)
     weights = output / "restoration.pt"
-    torch.save(best, weights)
+    fit(model, views, validate, weights)
     return benchmark(weights, output / "results.json")
 
 
@@ -213,10 +216,13 @@ def enhance(weights, source, destination):
         raise OSError(f"Cannot write {destination}")
 
 
-def main(mode=MODE):
+def main(mode=MODE, *, checkpoint=None):
     torch.set_num_threads(CPU_THREADS)
     if mode == "evaluate":
-        benchmark(WEIGHTS, RESULTS)
+        if checkpoint is None:
+            benchmark(WEIGHTS, RESULTS)
+        else:
+            benchmark(Path(checkpoint), None)
     elif mode == "train":
         train(TRAINING_OUTPUT, augment=AUGMENT_TRAINING)
     elif mode == "enhance":

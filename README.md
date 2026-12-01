@@ -1,6 +1,6 @@
 # Восстановление изображений после сжатия HEVC
 
-Распакуйте данные лабораторной работы в каталог `data/` в корне репозитория.
+Скачайте [архив с данными и кодом](https://raw.githubusercontent.com/Astro-Peter/qecnn/archive/restoration-full-frame.zip) и распакуйте его. При запуске из клона репозитория разместите данные лабораторной работы в каталоге `data/`.
 
 ```text
 data/
@@ -21,7 +21,17 @@ python -m pip install -r requirements.txt
 | Оценить готовые веса на 100 изображениях | `eval.bat` | `python model.py` |
 | Обучить модель с нуля | `run.bat` | `python -c "from model import main; main('train')"` |
 
-Оценка сохраняет покадровые значения PSNR в `results.json`. Обучение сохраняет веса и результаты в новом каталоге `restoration-*/`.
+Оценка готовых весов сохраняет покадровые значения PSNR в `results.json`. При улучшении валидации обучение сразу обновляет файл `restoration-*/restoration.pt`. Для проверки этого файла во время обучения укажите его путь.
+
+```bat
+eval.bat restoration-имя/restoration.pt
+```
+
+```sh
+python -c "from model import main; main('evaluate', checkpoint='restoration-имя/restoration.pt')"
+```
+
+Оценка выбранного файла выводит PSNR в терминал. Результаты итогового теста сохраняются при завершении обучения.
 
 По умолчанию при обучении повороты и отражения применяются к обеим частям исходной пары. Для обучения без преобразований задайте `AUGMENT_TRAINING = False` в `model.py`.
 
