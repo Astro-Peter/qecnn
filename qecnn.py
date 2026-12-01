@@ -1,13 +1,3 @@
-"""Full-frame U-Net for HEVC image restoration.
-
-Python 3.10+ dependencies: torch, numpy, opencv-python.
-Place the original trainrawyuv, traincompyuv, testrawyuv and testcompyuv
-folders next to this file. For evaluation or PNG restoration, place the
-trained checkpoint here as restoration.pt or set WEIGHTS to its path.
-Set MODE below to "train" to train from scratch, or "enhance" to restore
-decoded.png as restored.png.
-"""
-
 import json
 import math
 import tempfile

@@ -12,7 +12,6 @@ FRAME_BYTES = WIDTH * HEIGHT * 3 // 2
 TRAIN_COUNT, VALIDATION_COUNT = 192, 8
 
 
-# Original QECNN scores on the 100 test frames, in stream order.
 TEST_DECODED_SHA256 = "b6679e6a152be6562f990d57d77c337f5b6b1d74f46562076431ca4ef4481a4b"
 TEST_CLEAN_SHA256 = "8ee5b1441b938daf63bf770f268c8b5ecf24879dd9a879b87845509d0c7fb4c8"
 QECNN_PSNR = (
@@ -107,7 +106,6 @@ class TrainingViews:
             raise ValueError("Expected 192 training and 8 validation frames")
 
     def pair(self, index, view):
-        # Repeat the upright pair once to keep the nine training visits per source.
         if not self.augment or view in (0, 8):
             return self.frames.pair(index)
         if not self.mirror:
